@@ -373,7 +373,53 @@ def lambda_handler(event, context):
     adjusted_minute = raw_time.minute - (raw_time.minute % 5)
     time_now = raw_time.replace(minute=adjusted_minute, second=0, microsecond=0)
 
-    # set pick deadline to current time
+    # Check for optional override_hour and override_minute environment variables
+    override_hour_raw = os.environ.get('override_hour')
+    override_minute_raw = os.environ.get('override_minute')
+
+    has_override_hour = override_hour_raw is not None and override_hour_raw.strip() != ''
+    has_override_minute = override_minute_raw is not None and override_minute_raw.strip() != ''
+
+    if has_override_hour != has_override_minute:
+        error_msg = "ERROR: Both override_hour and override_minute must be provided together."
+        logger.error(error_msg)
+        conn.close()
+        return response(400, 'text/html', build_html(error_msg))
+
+    if has_override_hour and has_override_minute:
+        try:
+            override_hour = int(override_hour_raw.strip())
+            override_minute = int(override_minute_raw.strip())
+        except ValueError:
+            error_msg = "ERROR: override_hour and override_minute must be valid integers."
+            logger.error(error_msg)
+            conn.close()
+            return response(400, 'text/html', build_html(error_msg))
+
+        if not (0 <= override_hour <= 23) or not (0 <= override_minute <= 59):
+            error_msg = "ERROR: override_hour must be 0-23 and override_minute must be 0-59."
+            logger.error(error_msg)
+            conn.close()
+            return response(400, 'text/html', build_html(error_msg))
+
+        override_time = raw_time.replace(hour=override_hour, minute=override_minute, second=0, microsecond=0)
+
+        # Only allow overriding to a time strictly before the current time
+        if override_time >= raw_time:
+            error_msg = (
+                "ERROR: Override time ({}) must be before the current time ({}). "
+                "Cannot send picks for upcoming games."
+            ).format(override_time, raw_time)
+            logger.error(error_msg)
+            conn.close()
+            return response(400, 'text/html', build_html(error_msg))
+
+        time_now = override_time
+        logger.info("Overriding time_now with override_hour={}, override_minute={} -> {}".format(
+            override_hour, override_minute, time_now
+        ))
+
+    # set pick deadline to current (or overridden) time
     pick_deadline = time_now
 
     logger.info("Current week set to {}".format(week))
