@@ -373,38 +373,56 @@ def lambda_handler(event, context):
     adjusted_minute = raw_time.minute - (raw_time.minute % 5)
     time_now = raw_time.replace(minute=adjusted_minute, second=0, microsecond=0)
 
-    # Check for optional override_hour and override_minute environment variables
+    # Check for optional override_day, override_hour, and override_minute environment variables
+    override_day_raw = os.environ.get('override_day')
     override_hour_raw = os.environ.get('override_hour')
     override_minute_raw = os.environ.get('override_minute')
 
+    has_override_day = override_day_raw is not None and override_day_raw.strip() != ''
     has_override_hour = override_hour_raw is not None and override_hour_raw.strip() != ''
     has_override_minute = override_minute_raw is not None and override_minute_raw.strip() != ''
 
-    if has_override_hour != has_override_minute:
-        error_msg = "ERROR: Both override_hour and override_minute must be provided together."
+    overrides_provided = [has_override_day, has_override_hour, has_override_minute]
+    if any(overrides_provided) and not all(overrides_provided):
+        error_msg = "ERROR: override_day, override_hour, and override_minute must all be provided together."
         logger.error(error_msg)
         conn.close()
         return response(400, 'text/html', build_html(error_msg))
 
-    if has_override_hour and has_override_minute:
+    if all(overrides_provided):
         try:
+            override_day = int(override_day_raw.strip())
             override_hour = int(override_hour_raw.strip())
             override_minute = int(override_minute_raw.strip())
         except ValueError:
-            error_msg = "ERROR: override_hour and override_minute must be valid integers."
+            error_msg = "ERROR: override_day, override_hour, and override_minute must be valid integers."
             logger.error(error_msg)
             conn.close()
             return response(400, 'text/html', build_html(error_msg))
 
-        if not (0 <= override_hour <= 23) or not (0 <= override_minute <= 59):
-            error_msg = "ERROR: override_hour must be 0-23 and override_minute must be 0-59."
+        if not (1 <= override_day <= 31) or not (0 <= override_hour <= 23) or not (0 <= override_minute <= 59):
+            error_msg = "ERROR: override_day must be 1-31, override_hour must be 0-23, and override_minute must be 0-59."
             logger.error(error_msg)
             conn.close()
             return response(400, 'text/html', build_html(error_msg))
 
-        override_time = raw_time.replace(hour=override_hour, minute=override_minute, second=0, microsecond=0)
+        try:
+            override_time = raw_time.replace(
+                day=override_day,
+                hour=override_hour,
+                minute=override_minute,
+                second=0,
+                microsecond=0
+            )
+        except ValueError as e:
+            error_msg = "ERROR: Invalid override date/time ({}): {}".format(
+                f"day={override_day}, hour={override_hour}, minute={override_minute}", str(e)
+            )
+            logger.error(error_msg)
+            conn.close()
+            return response(400, 'text/html', build_html(error_msg))
 
-        # Only allow overriding to a time strictly before the current time
+        # Only allow overriding to a day:hour:minute strictly before the current time
         if override_time >= raw_time:
             error_msg = (
                 "ERROR: Override time ({}) must be before the current time ({}). "
@@ -415,8 +433,8 @@ def lambda_handler(event, context):
             return response(400, 'text/html', build_html(error_msg))
 
         time_now = override_time
-        logger.info("Overriding time_now with override_hour={}, override_minute={} -> {}".format(
-            override_hour, override_minute, time_now
+        logger.info("Overriding time_now with override_day={}, override_hour={}, override_minute={} -> {}".format(
+            override_day, override_hour, override_minute, time_now
         ))
 
     # set pick deadline to current (or overridden) time
